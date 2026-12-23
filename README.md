@@ -63,6 +63,23 @@ aarch64-linux-android29-clang -O2 -std=gnu11 -static -fno-stack-protector \
 ./gradlew :app:assembleRelease
 ```
 
+## 签名
+
+所有 Release 用同一把固定密钥签名，不会每次重生成：
+
+| 文件 | 内容 |
+| --- | --- |
+| `keystore/release.keystore.b64` | PKCS12 密钥库（base64），CI 解码后用于签名 |
+| `keystore/signing.properties` | 密码、别名，以及 `EXPECTED_CERT_SHA256` |
+
+证书 SHA-256：`c5bf605a59d477b1fa13d988db2fd6c32245167e46d068d857e22ac12d53257d`
+
+CI 在发布前用 `apksigner verify --print-certs` 校验签名证书必须等于 `EXPECTED_CERT_SHA256`，
+不一致就构建失败，不会把别的密钥签出来的包推上 Release。
+
+> 密钥是提交在公开仓库里的（CI token 写不了 Actions secrets），任何有读权限的人都能复现签名。
+> 这是取舍，不是疏忽；要改成 Actions secrets 的话把 `keystore/` 从仓库删掉、把四个值放进 secret 即可。
+
 ## 状态
 
 | 项 | 状态 |

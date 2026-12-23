@@ -119,13 +119,39 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      # The release key is committed under keystore/ (base64 PKCS12) because the
+      # CI token cannot write Actions secrets. It is the same key for every build.
+      - name: Restore release keystore
+        run: |
+          base64 -d keystore/release.keystore.b64 > keystore/release.keystore
+          echo "keystore restored: $(wc -c < keystore/release.keystore) bytes"
+
       - name: Build APKs
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
           ANDROID_HOME: ${{ steps.sdkroot.outputs.root }}
           ANDROID_SDK_ROOT: ${{ steps.sdkroot.outputs.root }}
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set -a; . keystore/signing.properties; set +a
+          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace \
+            -PKEYSTORE_FILE="$KEYSTORE_FILE" \
+            -PKEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
+            -PKEY_ALIAS="$KEY_ALIAS" \
+            -PKEY_PASSWORD="$KEY_PASSWORD"
+
+      - name: Verify release signature
+        run: |
+          set -a; . keystore/signing.properties; set +a
+          APK="$(ls app/build/outputs/apk/release/*.apk | head -n1)"
+          SIGNER="${{ steps.sdkroot.outputs.root }}/build-tools/${{ env.BUILD_TOOLS }}/apksigner"
+          "$SIGNER" verify --print-certs "$APK" | tee /tmp/certs.txt
+          GOT="$(grep -i 'certificate SHA-256 digest' /tmp/certs.txt | head -n1 \
+            | sed 's/.*digest: *//' | tr -d ':' | tr 'A-F' 'a-f')"
+          echo "expected: $EXPECTED_CERT_SHA256"
+          echo "actual:   $GOT"
+          [ "$GOT" = "$EXPECTED_CERT_SHA256" ] || { echo "signature mismatch"; exit 1; }
+          echo "release APK signed by the permanent UarElevate key"
 
       - name: Collect artifacts
         run: |

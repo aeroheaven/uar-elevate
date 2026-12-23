@@ -9,3 +9,4 @@ payload/*.o
 payload/uar204
 app/src/main/assets/cve/uar204
 .DS_Store
+keystore/release.keystore

@@ -41,12 +41,28 @@ android {
         aidl = true
     }
 
+    // One fixed release key (keystore/signing.properties + release.keystore.b64,
+    // restored by CI). Without the -P properties a local build falls back to the
+    // debug key instead of failing.
+    val releaseKeystore = (project.findProperty("KEYSTORE_FILE") as String?)
+        ?.let { rootProject.file(it) }
+
+    signingConfigs {
+        if (releaseKeystore != null && releaseKeystore.exists()) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = project.findProperty("KEYSTORE_PASSWORD") as String?
+                keyAlias = project.findProperty("KEY_ALIAS") as String?
+                keyPassword = project.findProperty("KEY_PASSWORD") as String?
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // The CI release signing key is not committed yet; the debug key keeps
-            // the artifact installable until a real keystore is added.
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
     }
 
