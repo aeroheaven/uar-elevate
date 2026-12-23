@@ -67,10 +67,14 @@ aarch64-linux-android29-clang -O2 -std=gnu11 -static -fno-stack-protector \
 
 | 项 | 状态 |
 | --- | --- |
-| payload 参数改为运行期注入 | 已在本机编译通过并运行过配置加载路径（无配置退出 10，与上游守卫一致） |
-| App 代码 | 已写完，**未本地构建**：本机没有 Android SDK / Gradle，交给 CI 验证 |
-| 端到端提权 | **未运行**：没有设备，且 143204 的部分参数需按目标内核补齐 |
-| Stellar 通道 | 客户端按 BassBack 的 Stellar-API 移植（MPL-2.0），协议面只做到 `newProcess`，**未在真机验证** |
+| payload 参数改为运行期注入 | 已在本机（aarch64 + gcc）编译并运行：无配置退出 10，与上游守卫一致 |
+| payload 交叉编译 | CI 用 NDK `aarch64-linux-android29-clang` 构建通过，APK 内 `assets/cve/uar204` 为 2.1 MB aarch64 静态 ELF |
+| App 构建 | CI 通过（tag `v0.1.0`，run 51403044930），产物已推到 Release |
+| 端到端提权 | **未运行**：没有测试设备，且 143204 的若干参数需按目标内核补齐 |
+| Stellar 通道 | 客户端按 BassBack 的 Stellar-API 移植（MPL-2.0），编译通过，**未在真机验证** |
+| Shizuku 通道 | 沿用 KernelElevate 的反射调用方式，**未在本工具里真机验证** |
+
+Release：<https://github.com/aeroheaven/uar-elevate/releases/latest>
 
 ## 许可与来源
 
