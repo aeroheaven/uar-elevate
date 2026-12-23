@@ -157,3 +157,106 @@ int uar204_config_load(const char *path)
 		UAR_TARGET_CPUS = 4;
 	return hit ? 0 : -1;
 }
+
+static int uar204_bad;
+
+static void uar204_require(const char *name, unsigned long long value,
+			   unsigned long long max)
+{
+	if (!value) {
+		printf("[layout] %-28s MISSING\n", name);
+		uar204_bad++;
+		return;
+	}
+	if (max && value >= max) {
+		printf("[layout] %-28s 0x%llx >= struct size 0x%llx\n",
+		       name, value, max);
+		uar204_bad++;
+		return;
+	}
+	printf("[layout] %-28s 0x%llx\n", name, value);
+}
+
+static void uar204_require_kernel(const char *name, unsigned long long value)
+{
+	if (!value) {
+		printf("[layout] %-28s MISSING\n", name);
+		uar204_bad++;
+		return;
+	}
+	if ((value >> 48) != UAR_KERNEL_TAG) {
+		printf("[layout] %-28s 0x%llx is not a kernel address\n",
+		       name, value);
+		uar204_bad++;
+		return;
+	}
+	printf("[layout] %-28s 0x%llx\n", name, value);
+}
+
+/* sk_buff and cred are both smaller than a page on every arm64 GKI build the
+ * chain targets; an offset beyond that means the config came from another
+ * kernel. */
+#define UAR_SKB_MAX 0x400ULL
+
+int uar204_layout_validate(void)
+{
+	uar204_bad = 0;
+
+	uar204_require_kernel("UAR_STOCK_COMMIT_CREDS", UAR_STOCK_COMMIT_CREDS);
+	uar204_require_kernel("UAR_STOCK_ANON_PIPE_BUF_OPS",
+			    UAR_STOCK_ANON_PIPE_BUF_OPS);
+	uar204_require_kernel("UAR_STOCK_NFULNL_LOGGER", UAR_STOCK_NFULNL_LOGGER);
+	uar204_require_kernel("UAR_STOCK_ROOT_USER", UAR_STOCK_ROOT_USER);
+	uar204_require_kernel("UAR_STOCK_INIT_USER_NS", UAR_STOCK_INIT_USER_NS);
+	uar204_require_kernel("UAR_STOCK_INIT_UCOUNTS", UAR_STOCK_INIT_UCOUNTS);
+	uar204_require_kernel("UAR_STOCK_INIT_GROUPS", UAR_STOCK_INIT_GROUPS);
+	uar204_require_kernel("UAR_STOCK_SECURITY", UAR_STOCK_SECURITY);
+	uar204_require_kernel("UAR_STOCK_SELINUX_STATE", UAR_STOCK_SELINUX_STATE);
+	uar204_require("UAR_NFULNL_LOGGER_IMAGE_OFF",
+		      UAR_NFULNL_LOGGER_IMAGE_OFF, 0);
+
+	uar204_require("UAR_OFF_SKB_DESTRUCTOR", UAR_OFF_SKB_DESTRUCTOR,
+		       UAR_SKB_MAX);
+	uar204_require("UAR_OFF_SKB_SK", UAR_OFF_SKB_SK, UAR_SKB_MAX);
+	uar204_require("UAR_OFF_SKB_HEAD", UAR_OFF_SKB_HEAD, UAR_SKB_MAX);
+	uar204_require("UAR_OFF_SKB_DATA", UAR_OFF_SKB_DATA, UAR_SKB_MAX);
+	uar204_require("UAR_OFF_SKB_TRUESIZE", UAR_OFF_SKB_TRUESIZE, UAR_SKB_MAX);
+	uar204_require("UAR_OFF_SKB_USERS", UAR_OFF_SKB_USERS, UAR_SKB_MAX);
+
+	uar204_require("UAR_SIZEOF_CRED", UAR_SIZEOF_CRED, 0);
+	uar204_require("UAR_OFF_CRED_SECURITY", UAR_OFF_CRED_SECURITY,
+		       UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_USER", UAR_OFF_CRED_USER, UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_USER_NS", UAR_OFF_CRED_USER_NS,
+		       UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_UCOUNTS", UAR_OFF_CRED_UCOUNTS,
+		       UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_GROUP_INFO", UAR_OFF_CRED_GROUP_INFO,
+		       UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_UID", UAR_OFF_CRED_UID, UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_EUID", UAR_OFF_CRED_EUID, UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_CAP_INH", UAR_OFF_CRED_CAP_INH,
+		       UAR_SIZEOF_CRED);
+	uar204_require("UAR_OFF_CRED_CAP_BSET", UAR_OFF_CRED_CAP_BSET,
+		       UAR_SIZEOF_CRED);
+
+	uar204_require("UAR_FAKE_OBJECT_OFFSET", UAR_FAKE_OBJECT_OFFSET, 0);
+	uar204_require("UAR_MSG_MSG_TYPE_OFFSET", UAR_MSG_MSG_TYPE_OFFSET, 0);
+	uar204_require("UAR_MSG_SID_PATCH_OFF", UAR_MSG_SID_PATCH_OFF, 0);
+	uar204_require("UAR_MSG_SID_TARGET_OFF", UAR_MSG_SID_TARGET_OFF, 0);
+
+	/* The four capability words are consecutive kernel_cap_t entries. */
+	if (UAR_OFF_CRED_CAP_PRM != UAR_OFF_CRED_CAP_INH + 8 ||
+	    UAR_OFF_CRED_CAP_EFF != UAR_OFF_CRED_CAP_INH + 16 ||
+	    UAR_OFF_CRED_CAP_BSET != UAR_OFF_CRED_CAP_INH + 24) {
+		printf("[layout] capability words are not spaced by 8 bytes\n");
+		uar204_bad++;
+	}
+
+	if (uar204_bad) {
+		printf("[layout] %d problem(s); refusing to run\n", uar204_bad);
+		return -1;
+	}
+	printf("[layout] ok\n");
+	return 0;
+}

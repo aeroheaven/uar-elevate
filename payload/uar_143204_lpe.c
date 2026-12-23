@@ -1081,6 +1081,10 @@ int main(int argc, char **argv)
 		fprintf(stderr, "uar204: no target config (use --config <file> or UAR204_CONFIG)\n");
 		return 10;
 	}
+	if (uar204_layout_validate()) {
+		fprintf(stderr, "uar204: target layout is incomplete or inconsistent\n");
+		return 10;
+	}
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (getuid() == 0)
 		uar_root_shell();

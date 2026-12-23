@@ -50,6 +50,19 @@ service binder 推进 provider 的 `sendBinder`，之后所有调用走 `NativeS
 不可导出的项在界面上列出，payload 的零值守卫会拒绝运行——这一点与上游一致，
 本工具只是把「需要你补什么」显式化。
 
+## 布局自检
+
+payload 在动内核之前先自检配置（`payload/uar204_config.c: uar204_layout_validate`）：
+
+- 每个必需项非零，否则打印 `MISSING`
+- 符号地址必须满足 `value >> 48 == UAR_KERNEL_TAG`，否则判定"不是内核地址"
+- `sk_buff` 偏移必须 < 0x400，`cred` 偏移必须 < `UAR_SIZEOF_CRED`
+- `cap_inheritable/permitted/effective/bset` 必须按 8 字节连续
+
+任何一条不过就 `exit 10` 并打印完整 `[layout]` 报告。本机验证：补齐配置 → `[layout] ok`；
+故意删掉 `UAR_STOCK_SECURITY`、把 `destructor` 改成 0x900、把 `cap_prm` 改成 0x34 →
+报出 3 个问题并拒绝运行。
+
 ## 已知限制
 
 - **上发行版本 `uar_143204_lpe.c` 的 `uar_selinux_patch_sids()` 是空实现**：只做校验后

@@ -63,4 +63,9 @@ extern unsigned long long UAR_CAP_FULLSET;
 
 int uar204_config_load(const char *path);
 
+/* Prints the loaded layout and rejects values that cannot belong to one
+ * kernel: a wrong struct offset corrupts memory instead of failing, so the
+ * payload checks shape before it touches anything. */
+int uar204_layout_validate(void);
+
 #endif

@@ -20,6 +20,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.TextFieldValue
 import com.uarelevate.app.RootManager
 import com.uarelevate.app.boot.BootImageLoader
 import com.uarelevate.app.boot.UarParams
@@ -70,6 +72,7 @@ private fun ElevateScreen() {
     var bootLabel by remember { mutableStateOf<String?>(null) }
     var built by remember { mutableStateOf<UarParams.Built?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var overrides by remember { mutableStateOf(TextFieldValue("")) }
     var log by remember { mutableStateOf<List<String>>(emptyList()) }
 
     fun addLog(line: String) {
@@ -174,9 +177,30 @@ private fun ElevateScreen() {
                         "已解析 ${params.filled} 项，未解析 ${params.missing.size} 项",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    params.missing.take(8).forEach { item ->
+                    params.missing.forEach { item ->
                         Text("· $item", style = MaterialTheme.typography.bodySmall)
                     }
+                }
+                OutlinedTextField(
+                    value = overrides,
+                    onValueChange = { overrides = it },
+                    label = { Text("手工补充参数（每行 KEY=0x…）") },
+                    placeholder = {
+                        Text("UAR_OFF_SKB_DESTRUCTOR=0x108\nUAR_FAKE_OBJECT_OFFSET=0x40")
+                    },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    enabled = built != null,
+                    onClick = {
+                        val base = built ?: return@OutlinedButton
+                        val merged = UarParams.override(base, overrides.text)
+                        built = merged
+                        addLog("[*] 手工参数已合并：${merged.filled} 项，仍缺 ${merged.missing.size} 项")
+                    },
+                ) {
+                    Text("应用手工参数")
                 }
             }
         }
@@ -210,7 +234,8 @@ private fun ElevateScreen() {
                 Button(
                     enabled = !busy && built != null,
                     onClick = {
-                        val params = built ?: return@Button
+                        val base = built ?: return@Button
+                        val params = UarParams.override(base, overrides.text)
                         busy = true
                         addLog("[*] 开始执行")
                         scope.launch {
