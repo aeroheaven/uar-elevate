@@ -36,6 +36,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // The Stellar client ships its own AIDL (`com.stellar.server`).
+        aidl = true
     }
 
     buildTypes {
