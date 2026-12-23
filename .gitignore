@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+payload/*.o
+payload/uar204
+app/src/main/assets/cve/uar204
+.DS_Store

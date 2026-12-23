@@ -1,0 +1,252 @@
+package com.uarelevate.app.ui
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.uarelevate.app.RootManager
+import com.uarelevate.app.boot.BootImageLoader
+import com.uarelevate.app.boot.UarParams
+import com.uarelevate.app.payload.Payload
+import com.uarelevate.app.priv.ChannelKind
+import com.uarelevate.app.priv.Channels
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    ElevateScreen()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ElevateScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var channelKind by remember { mutableStateOf(ChannelKind.AUTO) }
+    var channelState by remember { mutableStateOf(Channels.state(ChannelKind.AUTO)) }
+    var manager by remember { mutableStateOf(RootManager.DEFAULT) }
+    var bootLabel by remember { mutableStateOf<String?>(null) }
+    var built by remember { mutableStateOf<UarParams.Built?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var log by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    fun addLog(line: String) {
+        log = log + line
+    }
+
+    val bootPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        addLog("[*] boot image selected: $uri")
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cache = File(context.cacheDir, "boot.img")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        cache.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("cannot open the selected boot image")
+                    val image = BootImageLoader.load(cache) { addLog(it) }
+                    val params = UarParams.build(image.kernel, image.release) { addLog(it) }
+                    cache.delete()
+                    params
+                }
+            }
+            outcome.onSuccess {
+                built = it
+                bootLabel = it.release ?: "unknown kernel"
+            }.onFailure {
+                addLog("[!] boot parse failed: ${it.message}")
+            }
+            busy = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("UAR Elevate", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "CVE-2026-143204 · Shizuku / Stellar 授权 · 手动选择 boot 与 root 管理器",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        // 1. privileged channel
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("1. 授权通道", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChannelKind.entries.forEach { kind ->
+                        FilterChip(
+                            selected = channelKind == kind,
+                            onClick = {
+                                channelKind = kind
+                                channelState = Channels.state(kind)
+                            },
+                            label = { Text(kind.label) },
+                        )
+                    }
+                }
+                Text(
+                    if (channelState.granted) "已授权 · uid=${channelState.uid}"
+                    else "未授权 · ${channelState.detail}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { channelState = Channels.state(channelKind) }) {
+                        Text("刷新")
+                    }
+                    OutlinedButton(onClick = {
+                        val channel = Channels.active(channelKind)
+                        if (channel == null) addLog("[!] 没有可用的通道服务")
+                        else if (!channel.requestPermission(1)) addLog("[!] 无法发起授权请求")
+                        channelState = Channels.state(channelKind)
+                    }) {
+                        Text("请求授权")
+                    }
+                }
+            }
+        }
+
+        // 2. boot image
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("2. boot 镜像（手动选择）", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    bootLabel?.let { "内核：$it" } ?: "尚未选择 boot 镜像，参数表为空",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(
+                    enabled = !busy,
+                    onClick = { bootPicker.launch(arrayOf("*/*")) },
+                ) {
+                    Text("选择 boot.img")
+                }
+                built?.let { params ->
+                    Text(
+                        "已解析 ${params.filled} 项，未解析 ${params.missing.size} 项",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    params.missing.take(8).forEach { item ->
+                        Text("· $item", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        // 3. root manager
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("3. root 管理器（手动选择）", style = MaterialTheme.typography.titleMedium)
+                RootManager.entries.forEach { candidate ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        RadioButton(
+                            selected = manager == candidate,
+                            onClick = { manager = candidate },
+                        )
+                        Column {
+                            Text(candidate.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(candidate.description, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. run
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("4. 执行", style = MaterialTheme.typography.titleMedium)
+                Button(
+                    enabled = !busy && built != null,
+                    onClick = {
+                        val params = built ?: return@Button
+                        busy = true
+                        addLog("[*] 开始执行")
+                        scope.launch {
+                            runCatching {
+                                Payload.run(
+                                    kind = channelKind,
+                                    manager = manager,
+                                    kmi = Payload.kmiFor(params.release),
+                                    conf = params.conf,
+                                    onLog = { addLog(it) },
+                                )
+                            }.onFailure { addLog("[!] ${it.message}") }
+                            channelState = Channels.state(channelKind)
+                            busy = false
+                        }
+                    },
+                ) {
+                    Text(if (busy) "运行中…" else "开始")
+                }
+                Text(
+                    "提权会破坏内核状态，失败可能导致重启或无法开机。只在你自己能恢复的设备上运行。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        // 5. log
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("日志", style = MaterialTheme.typography.titleMedium)
+                log.takeLast(120).forEach { line ->
+                    Text(
+                        line,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+    }
+}

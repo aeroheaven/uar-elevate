@@ -1,0 +1,152 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Attach the artifacts to a GitHub Release'
+        required: false
+        default: false
+        type: boolean
+      refresh_cache:
+        description: 'Ignore existing caches and rebuild them'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  # Pinned components; bumping any of them invalidates the SDK cache key.
+  COMPILE_PLATFORM: android-37.0
+  BUILD_TOOLS: 37.0.0
+  NDK: 29.0.13846066
+  ABI: arm64-v8a
+  ANDROID_API_LEVEL: 29
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Resolve the SDK root before anything is installed so the cache paths are stable.
+      - name: Detect Android SDK root
+        id: sdkroot
+        run: |
+          ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$ROOT" >> "$GITHUB_OUTPUT"
+          echo "Android SDK root: $ROOT"
+
+      - name: Cache Android SDK components
+        id: sdkcache
+        if: ${{ !inputs.refresh_cache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.sdkroot.outputs.root }}/platforms/${{ env.COMPILE_PLATFORM }}
+            ${{ steps.sdkroot.outputs.root }}/build-tools/${{ env.BUILD_TOOLS }}
+            ${{ steps.sdkroot.outputs.root }}/ndk/${{ env.NDK }}
+          key: androidsdk-${{ runner.os }}-${{ env.COMPILE_PLATFORM }}-${{ env.BUILD_TOOLS }}-${{ env.NDK }}
+          restore-keys: |
+            androidsdk-${{ runner.os }}-
+
+      - name: Install missing SDK components
+        run: |
+          ROOT='${{ steps.sdkroot.outputs.root }}'
+          MISSING=""
+          [ -d "$ROOT/platforms/${{ env.COMPILE_PLATFORM }}" ] || MISSING="$MISSING platforms;${{ env.COMPILE_PLATFORM }}"
+          [ -d "$ROOT/build-tools/${{ env.BUILD_TOOLS }}" ] || MISSING="$MISSING build-tools;${{ env.BUILD_TOOLS }}"
+          [ -d "$ROOT/ndk/${{ env.NDK }}" ] || MISSING="$MISSING ndk;${{ env.NDK }}"
+          if [ -z "$MISSING" ]; then
+            echo "all SDK components present"
+            exit 0
+          fi
+          SDKMGR="$ROOT/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMGR" ] || SDKMGR="$(command -v sdkmanager)"
+          echo "installing:$MISSING"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" --install $MISSING 2>&1 | tail -5
+
+      - name: Cache Gradle
+        if: ${{ !inputs.refresh_cache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.gradle/jdks
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            NAME="${GITHUB_REF_NAME#v}"
+          else
+            NAME="0.1.0-build.${{ github.run_number }}"
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "version: $NAME"
+
+      - name: Build payload (${{ env.ABI }})
+        run: |
+          NDK="${{ steps.sdkroot.outputs.root }}/ndk/${{ env.NDK }}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${{ env.ANDROID_API_LEVEL }}-clang"
+          [ -x "$CC" ] || CC="$NDK/toolchains/llvm/prebuilt/linux-aarch64/bin/aarch64-linux-android${{ env.ANDROID_API_LEVEL }}-clang"
+          mkdir -p app/src/main/assets/cve
+          "$CC" -O2 -std=gnu11 -static -fno-stack-protector -fno-pic -no-pie \
+            -Ipayload payload/uar_143204_lpe.c payload/uar204_config.c \
+            -o app/src/main/assets/cve/uar204 -pthread
+          file app/src/main/assets/cve/uar204
+          ls -l app/src/main/assets/cve/uar204
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Build APKs
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          ANDROID_HOME: ${{ steps.sdkroot.outputs.root }}
+          ANDROID_SDK_ROOT: ${{ steps.sdkroot.outputs.root }}
+        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/*.apk "dist/UarElevate-${{ steps.version.outputs.name }}.apk"
+          cp app/build/outputs/apk/debug/*.apk "dist/UarElevate-${{ steps.version.outputs.name }}-debug.apk" || true
+          cd dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: UarElevate-${{ steps.version.outputs.name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.version.outputs.name) }}
+          name: UarElevate ${{ steps.version.outputs.name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/*
