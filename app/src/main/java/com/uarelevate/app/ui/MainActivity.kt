@@ -37,8 +37,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.TextFieldValue
 import com.uarelevate.app.RootManager
+import com.uarelevate.app.Scheme
 import com.uarelevate.app.boot.BootImageLoader
 import com.uarelevate.app.boot.UarParams
+import com.uarelevate.app.elevate.ActiveChannel
+import com.uarelevate.app.elevate.SchemeRunner
 import com.uarelevate.app.payload.Payload
 import com.uarelevate.app.priv.ChannelKind
 import com.uarelevate.app.priv.Channels
@@ -66,10 +69,12 @@ private fun ElevateScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var scheme by remember { mutableStateOf(Scheme.DEFAULT) }
     var channelKind by remember { mutableStateOf(ChannelKind.AUTO) }
     var channelState by remember { mutableStateOf(Channels.state(ChannelKind.AUTO)) }
     var manager by remember { mutableStateOf(RootManager.DEFAULT) }
     var bootLabel by remember { mutableStateOf<String?>(null) }
+    var bootFile by remember { mutableStateOf<File?>(null) }
     var built by remember { mutableStateOf<UarParams.Built?>(null) }
     var busy by remember { mutableStateOf(false) }
     var overrides by remember { mutableStateOf(TextFieldValue("")) }
@@ -94,7 +99,7 @@ private fun ElevateScreen() {
                     } ?: error("cannot open the selected boot image")
                     val image = BootImageLoader.load(cache) { addLog(it) }
                     val params = UarParams.build(image.kernel, image.release) { addLog(it) }
-                    cache.delete()
+                    bootFile = cache
                     params
                 }
             }
@@ -121,10 +126,32 @@ private fun ElevateScreen() {
             style = MaterialTheme.typography.bodySmall,
         )
 
+        // 0. escalation scheme
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("1. 提权方案（手动选择）", style = MaterialTheme.typography.titleMedium)
+                Scheme.entries.forEach { candidate ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        RadioButton(
+                            selected = scheme == candidate,
+                            onClick = { scheme = candidate },
+                        )
+                        Column {
+                            Text(candidate.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(candidate.detail, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. privileged channel
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("1. 授权通道", style = MaterialTheme.typography.titleMedium)
+                Text("2. 授权通道", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChannelKind.entries.forEach { kind ->
                         FilterChip(
@@ -161,7 +188,7 @@ private fun ElevateScreen() {
         // 2. boot image
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("2. boot 镜像（手动选择）", style = MaterialTheme.typography.titleMedium)
+                Text("3. boot 镜像（手动选择）", style = MaterialTheme.typography.titleMedium)
                 Text(
                     bootLabel?.let { "内核：$it" } ?: "尚未选择 boot 镜像，参数表为空",
                     style = MaterialTheme.typography.bodySmall,
@@ -208,7 +235,7 @@ private fun ElevateScreen() {
         // 3. root manager
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("3. root 管理器（手动选择）", style = MaterialTheme.typography.titleMedium)
+                Text("4. root 管理器（手动选择）", style = MaterialTheme.typography.titleMedium)
                 RootManager.entries.forEach { candidate ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -230,28 +257,36 @@ private fun ElevateScreen() {
         // 4. run
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("4. 执行", style = MaterialTheme.typography.titleMedium)
+                Text("5. 执行", style = MaterialTheme.typography.titleMedium)
                 Button(
-                    enabled = !busy && built != null,
+                    enabled = !busy && if (scheme == Scheme.UAR_143204) built != null else bootFile != null,
                     onClick = {
-                        val base = built ?: return@Button
-                        val params = UarParams.override(base, overrides.text)
+                        val image = bootFile
+                        val params = built
                         busy = true
-                        addLog("[*] 开始执行")
+                        ActiveChannel.kind = channelKind
+                        addLog("[*] 方案 ${scheme.label} · 管理器 ${manager.label}")
                         scope.launch {
                             runCatching {
-                                Payload.run(
-                                    kind = channelKind,
-                                    manager = manager,
-                                    kmi = Payload.kmiFor(params.release),
-                                    conf = params.conf,
-                                    onLog = { addLog(it) },
-                                )
-                            }.onFailure { addLog("[!] ${it.message}") }
+                                if (scheme == Scheme.UAR_143204) {
+                                    val built = params ?: error("先解析 boot 镜像")
+                                    Payload.run(
+                                        kind = channelKind,
+                                        manager = manager,
+                                        kmi = Payload.kmiFor(built.release),
+                                        conf = built.conf,
+                                        onLog = { addLog(it) },
+                                    )
+                                } else {
+                                    val file = image ?: error("先选择 boot 镜像")
+                                    SchemeRunner.run(context, scheme, manager, file) { addLog(it) }
+                                }
+                            }.onSuccess { addLog("[*] 结束，返回码 $it") }
+                                .onFailure { addLog("[!] ${it.message}") }
                             channelState = Channels.state(channelKind)
                             busy = false
                         }
-                    },
+                    }
                 ) {
                     Text(if (busy) "运行中…" else "开始")
                 }

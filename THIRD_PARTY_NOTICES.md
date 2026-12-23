@@ -3,10 +3,19 @@
 ## KernelElevate (in-repo reuse)
 
 `app/src/main/java/com/uarelevate/app/boot/BinaryRead.kt`,
-`BootImageLoader.kt`, `KallsymsParser.kt`, `BtfParser.kt` are taken from
+`BootImageLoader.kt`, `KallsymsParser.kt`, `BtfParser.kt`, `VendorBootParser.kt` and the whole
+`app/src/main/java/com/uarelevate/app/elevate/` package (`CveConstants`, `CveEngineProfile`,
+`CveOfflineAnalyzer`, `CveExecutor`, `CveAssets`, `CveManagers`, `CveSupportedDevices`,
+`AllocSiteScanner`) are taken from
 [aeroheaven/cve-2026-99491-kernel-elevate](https://github.com/aeroheaven/cve-2026-99491-kernel-elevate)
 (GPL-3.0). The same hold for `priv/ShizukuChannel.kt`, which follows that
-project's `ShizukuShell.kt` call pattern.
+project's `ShizukuShell.kt` call pattern. The ported executor's `ShizukuShell` calls are
+served by `elevate/ShizukuShell.kt` here, which routes them through whichever channel the
+user selected instead of Shizuku only.
+
+`app/src/main/assets/cve/99491/cve99491`, `cve/99235/ek99235-510`, `cve/99235/ek99235-515`,
+`cve/modules/vrpatch.ko`, `cve/modules/hdpatch-5.15.ko` and `cve/devices.json` are the
+prebuilt artifacts of that same project.
 
 ## Stellar client (MPL-2.0 / Apache-2.0)
 

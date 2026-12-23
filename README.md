@@ -1,11 +1,13 @@
 # UAR Elevate
 
-带图形界面的 Android 提权工具，引擎是 **CVE-2026-143204（UAR，TCP 乱序队列）**。
-三件事都由用户自己选，工具不替你决定：
+带图形界面的 Android 提权工具，内置三套引擎：**CVE-2026-143204（UAR，TCP 乱序队列）**、
+**CVE-2026-99491（uhid UAF）**、**CVE-2026-99235（evdev）**。
+四件事都由用户自己选，工具不替你决定：
 
-1. **授权通道** —— Shizuku / Sui，或 Stellar；没有可用通道就不动。
-2. **boot 镜像** —— 手动挑一个 `boot.img`，符号从它的 kallsyms 里读，结构体偏移从它的 `.BTF` 里读。
-3. **root 管理器** —— 手动在列表里选一个（KernelSU 系 / APatch / Magisk），工具按它的方式收尾。
+1. **提权方案** —— 三套引擎手选，不自动降级、不替你挑。
+2. **授权通道** —— Shizuku / Sui，或 Stellar；没有可用通道就不动。
+3. **boot 镜像** —— 手动挑一个 `boot.img`，符号从它的 kallsyms 里读，结构体偏移从它的 `.BTF` 里读。
+4. **root 管理器** —— 手动在列表里选一个（KernelSU 系 / APatch / Magisk），工具按它的方式收尾。
 
 > **警告**
 > 这个工具会主动破坏内核状态。一次失败的利用可能导致重启、数据损坏或无法开机。
@@ -29,15 +31,32 @@ payload 会按守卫直接退出（`exit 10`）并打印 `[layout]` 报告，不
 报告逐项列出符号地址、`sk_buff` / `cred` 偏移，并检查：地址是否形如内核指针（`>>48 == 0xffff`）、
 偏移是否小于结构体大小、四组 capability 是否按 8 字节连续排列。
 
+## 三套方案
+
+| 方案 | 内核侧 | 参数来源 | 收尾 |
+| --- | --- | --- | --- |
+| CVE-2026-143204 | UAR / TCP 乱序队列竞态 + 跨 cache 重占 | 50 项运行期注入（kallsyms 符号 + BTF 偏移） | 同进程 root shell，stdin 里预排管理器命令 |
+| CVE-2026-99491 | uhid UAF，profile 驱动 | `CveOfflineAnalyzer` 从你选的 boot 镜像推出 profile JSON | payload 内 `ksud late-load` |
+| CVE-2026-99235 | evdev 引擎（仅 5.15） | 同一份 profile 的 `ek99235` 组 | 引擎提权后把控制权交给 99491 payload 的 `ksu` 入口 |
+
+99491 / 99235 沿用 [KernelElevate](https://github.com/aeroheaven/cve-2026-99491-kernel-elevate) 的
+payload、`vrpatch.ko` / `hdpatch-5.15.ko` 与推导链（GPL-3.0，见 THIRD_PARTY_NOTICES.md），
+但**不再依赖内置 profile**：镜像是你选的，profile 就从那个镜像现场推导，
+推不出来就报错，不会拿别的内核的值凑。
+
+这两套方案只支持 KernelSU 系（需要 `ksud late-load`）；选 APatch / Magisk 会明确拒绝执行。
+KMI 基线目前只带 `android12-5.10` 与 `android13-5.15`，其它内核同样直接拒绝而不是猜。
+
 ## 界面
 
 | 区块 | 内容 |
 | --- | --- |
-| 1. 授权通道 | 自动 / Shizuku / Stellar 三选一，显示 binder 与授权状态，可刷新、可发起授权 |
-| 2. boot 镜像 | 手动选择文件，解析内核 release、kallsyms 符号、BTF 结构；列出未解析项，可手工补 |
-| 3. root 管理器 | 手动选择；每项标注「ksud late-load」或「需要修补过的 boot」 |
-| 4. 执行 | 部署 payload 与配置到 `/data/local/tmp`，执行，回收日志 |
-| 5. 日志 | 实时输出 |
+| 1. 提权方案 | CVE-2026-143204 / 99491 / 99235 手选，各自标注机制与限制 |
+| 2. 授权通道 | 自动 / Shizuku / Stellar 三选一，显示 binder 与授权状态，可刷新、可发起授权 |
+| 3. boot 镜像 | 手动选择文件，解析内核 release、kallsyms 符号、BTF 结构；列出未解析项，可手工补 |
+| 4. root 管理器 | 手动选择；每项标注「ksud late-load」或「需要修补过的 boot」 |
+| 5. 执行 | 部署 payload 与配置到 `/data/local/tmp`，执行，回收日志 |
+| 6. 日志 | 实时输出 |
 
 ## root 管理器
 
@@ -93,7 +112,8 @@ CI 在发布前用 `apksigner verify --print-certs` 校验签名证书必须等�
 | payload 参数改为运行期注入 | 已在本机（aarch64 + gcc）编译并运行：无配置退出 10，与上游守卫一致 |
 | payload 交叉编译 | CI 用 NDK `aarch64-linux-android29-clang` 构建通过，APK 内 `assets/cve/uar204` 为 2.1 MB aarch64 静态 ELF |
 | App 构建 | CI 通过（tag `v0.1.0`，run 51403044930），产物已推到 Release |
-| 端到端提权 | **未运行**：没有测试设备，且 143204 的若干参数需按目标内核补齐 |
+| 143204 端到端提权 | **未跑通**：真机（5.15.197-android13-8）上解析出 43 项，仍缺 `sk_buff.destructor`/`sk_buff.sk` 等 7 项，payload 的零值守卫会拒绝执行 |
+| 99491 / 99235 端到端提权 | **未在本工具里运行**：payload 与推导链来自已验证的 KernelElevate 项目，移植后只经过编译验证 |
 | Stellar 通道 | 客户端按 BassBack 的 Stellar-API 移植（MPL-2.0），编译通过，**未在真机验证** |
 | Shizuku 通道 | 沿用 KernelElevate 的反射调用方式，**未在本工具里真机验证** |
 
