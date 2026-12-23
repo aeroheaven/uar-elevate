@@ -56,7 +56,7 @@ KMI 基线目前只带 `android12-5.10` 与 `android13-5.15`，其它内核同�
 | 3. boot 镜像 | 手动选择文件，解析内核 release、kallsyms 符号、BTF 结构；列出未解析项，可手工补 |
 | 4. root 管理器 | 手动选择；每项标注「ksud late-load」或「需要修补过的 boot」 |
 | 5. 执行 | 部署 payload 与配置到 `/data/local/tmp`，执行，回收日志 |
-| 6. 日志 | 实时输出 |
+| 6. 日志 | 实时输出；**每次启动自动清理**：应用内日志、本地缓存的 boot 副本与导出包、`/data/local/tmp` 下三套引擎留下的 payload/profile/log，日志卡里也能手动再清一次 |
 
 ## root 管理器
 
@@ -87,6 +87,19 @@ aarch64-linux-android29-clang -O2 -std=gnu11 -static -fno-stack-protector \
 
 ./gradlew :app:assembleRelease
 ```
+
+## 启动清理
+
+每次启动都会先清一遍日志和上一次的残留，再让你操作：
+
+- 应用内：日志从空开始
+- 本地：`cache/boot.img`（解析用的副本）、`cache/exports/*.zip`（导出的日志包）
+- 设备侧：`/data/local/tmp/cve99491-*`、`ek99235-*`、`uar204`、`uar204.conf`、`vr_patch_ok`、
+  `cve99491.ksu.out`、`/data/local/tmp/pstore/cve99491.*`
+
+上一次以 root 身份写下的文件，shell 用户删不掉（`/data/local/tmp` 有 sticky 位），
+这些会以 `kept` 明确列出来，不会假装删掉了——也正是因此，三套引擎的每次运行都用带时间戳的文件名，
+不去覆盖旧文件。
 
 ## 签名
 

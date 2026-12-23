@@ -25,6 +25,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ import com.uarelevate.app.boot.UarParams
 import com.uarelevate.app.elevate.ActiveChannel
 import com.uarelevate.app.elevate.SchemeRunner
 import com.uarelevate.app.payload.Payload
+import com.uarelevate.app.util.StartupCleanup
 import com.uarelevate.app.priv.ChannelKind
 import com.uarelevate.app.priv.Channels
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +84,15 @@ private fun ElevateScreen() {
 
     fun addLog(line: String) {
         log = log + line
+    }
+
+    // every start begins from a clean log: in-app, local cache, device side
+    LaunchedEffect(Unit) {
+        busy = true
+        val removed = StartupCleanup.once(context, channelKind) { addLog(it) }
+        if (removed >= 0) addLog("[*] 启动清理完成，共清除 $removed 项")
+        channelState = Channels.state(channelKind)
+        busy = false
     }
 
     val bootPicker = rememberLauncherForActivityResult(
@@ -302,7 +313,18 @@ private fun ElevateScreen() {
         // 5. log
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("日志", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("日志", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            log = emptyList()
+                            val count = StartupCleanup.run(context, channelKind) { addLog(it) }
+                            addLog("[*] 手动清理完成，共清除 $count 项")
+                        }
+                    }) {
+                        Text("清空并重扫")
+                    }
+                }
                 log.takeLast(120).forEach { line ->
                     Text(
                         line,
