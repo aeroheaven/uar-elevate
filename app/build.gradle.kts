@@ -1,8 +1,9 @@
 @file:Suppress("UnstableApiUsage")
 
 plugins {
+    // AGP 9 bundles Kotlin support: the org.jetbrains.kotlin.android plugin
+    // must not be applied any more.
     alias(libs.plugins.agp.app)
-    alias(libs.plugins.kotlin)
     alias(libs.plugins.compose.compiler)
 }
 
@@ -58,12 +59,6 @@ android {
         resources {
             excludes += "META-INF/**"
         }
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
 
