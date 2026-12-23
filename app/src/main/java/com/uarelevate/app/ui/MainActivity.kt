@@ -262,7 +262,9 @@ private fun ElevateScreen() {
                     enabled = !busy && if (scheme == Scheme.UAR_143204) built != null else bootFile != null,
                     onClick = {
                         val image = bootFile
-                        val params = built
+                        // manual KEY=0x.. overrides are merged in, exactly as the
+                        // "应用手工参数" button does for the preview
+                        val params = built?.let { UarParams.override(it, overrides.text) }
                         busy = true
                         ActiveChannel.kind = channelKind
                         addLog("[*] 方案 ${scheme.label} · 管理器 ${manager.label}")

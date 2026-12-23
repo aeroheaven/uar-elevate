@@ -32,7 +32,8 @@ object SchemeRunner {
         result.log.filter { it.isNotBlank() }.forEach(onLog)
         result.error?.let { onLog("[!] analyze: $it") }
         result.checks.filter { !it.ok }.forEach { check ->
-            onLog("[check${if (check.required) "" : "/opt"}] ${check.id}: ${check.detail}")
+            val tag = if (check.required) "check" else "check/opt"
+            onLog("[$tag] ${check.id}: ${check.detail}")
         }
         val constants = result.constants
         if (constants == null) {
